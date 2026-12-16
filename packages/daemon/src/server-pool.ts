@@ -1203,6 +1203,12 @@ async function defaultConnect(
   return { client, transport, childPid };
 }
 
+/**
+ * Largest single message accepted from a stdio server. The SDK defaults to 10 MiB and
+ * drops the connection beyond it, which large tool results (screenshots, dumps) exceed.
+ */
+const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
 function createTransport(name: string, config: ServerConfig, authProvider?: OAuthClientProvider): Transport {
   if (isStdioConfig(config)) {
     const mergedEnv = buildChildEnv(process.env as Record<string, string | undefined>, config.env);
@@ -1213,6 +1219,7 @@ function createTransport(name: string, config: ServerConfig, authProvider?: OAut
       env: mergedEnv,
       cwd: config.cwd,
       stderr: "pipe",
+      maxBufferSize: STDIO_MAX_MESSAGE_BYTES,
     });
   }
 
@@ -1308,6 +1315,15 @@ export function wrapTransportError(serverName: string, config: ServerConfig, raw
 
   // HTTP and SSE share most network-level errors
   const url = (config as { url: string }).url;
+
+  // Matched first: the redirect target is server-chosen text and may contain "401",
+  // "ssl" and so on. The SDK's own wording names a transport option users cannot set.
+  const redirect = /redirect to (?:plain http not followed; try \S+ instead|\S+ not followed)/i.exec(err.message);
+  if (redirect) {
+    return new Error(
+      `${prefix} failed: ${redirect[0]}. mcx only follows redirects that stay on the same origin; if you trust the target, configure it as the URL.`,
+    );
+  }
 
   // SDK wraps ECONNREFUSED/ENOTFOUND as "Unable to connect" — check cause chain
   // to distinguish DNS failures from connection refused

@@ -160,6 +160,14 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   saveClientInformation(info: OAuthClientInformationMixed): void {
+    // The SDK calls this after a refresh to bind unstamped client info to its
+    // authorization server. Credentials from the server config live in the config
+    // only — never copy a configured client secret into SQLite.
+    if (this.opts.clientId) return;
+    // Same for a Keychain client, which belongs to Claude Code and is replaced when it
+    // re-authorizes: a copy in SQLite would pin the old id against its new tokens.
+    if (info.client_id === this.keychainCache?.clientId && !this.db.getClientInfo(this.serverName)) return;
+
     // Stage in memory — only persist to SQLite once saveTokens() confirms
     // the client can complete a flow. Prevents zombie client_ids from
     // poisoning future auth attempts when the flow is abandoned mid-way.

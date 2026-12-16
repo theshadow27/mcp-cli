@@ -33,6 +33,7 @@ import {
 } from "@mcp-cli/core";
 import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { addColumnIfMissing } from "./migration";
 
 export type { UsageStat } from "@mcp-cli/core";
 
@@ -546,6 +547,26 @@ export class McxDb {
         this.setSchemaVersion(CONSUMER, 10);
       })();
       version = 10;
+    }
+
+    // v11 (#3484): the authorization server a token was issued by. The MCP SDK stamps
+    // it on everything it asks us to store and refuses to present a refresh token to any
+    // other server. Rows written earlier stay NULL, which the SDK accepts as-is and
+    // stamps on the next refresh.
+    if (version < 11) {
+      this.db.transaction(() => {
+        const hasAuthTokens =
+          (this.db
+            .query<{ n: number }, []>(
+              "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='auth_tokens'",
+            )
+            .get()?.n ?? 0) > 0;
+        if (hasAuthTokens) {
+          addColumnIfMissing(this.db, "auth_tokens", "issuer", "ALTER TABLE auth_tokens ADD COLUMN issuer TEXT");
+        }
+        this.setSchemaVersion(CONSUMER, 11);
+      })();
+      version = 11;
     }
   }
 
@@ -1105,9 +1126,12 @@ export class McxDb {
           token_type: string;
           expires_at: number | null;
           scope: string | null;
+          issuer: string | null;
         },
         [string]
-      >("SELECT access_token, refresh_token, token_type, expires_at, scope FROM auth_tokens WHERE server_name = ?")
+      >(
+        "SELECT access_token, refresh_token, token_type, expires_at, scope, issuer FROM auth_tokens WHERE server_name = ?",
+      )
       .get(serverName);
 
     if (!row) return undefined;
@@ -1118,6 +1142,7 @@ export class McxDb {
     };
     if (row.refresh_token) tokens.refresh_token = row.refresh_token;
     if (row.scope) tokens.scope = row.scope;
+    if (row.issuer) tokens.issuer = row.issuer;
     // Convert stored absolute ms timestamp to relative expires_in seconds
     if (row.expires_at) {
       const remainingSec = Math.floor((row.expires_at - Date.now()) / 1000);
@@ -1138,14 +1163,15 @@ export class McxDb {
     // Convert relative expires_in to absolute ms timestamp for storage
     const expiresAt = tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : null;
     this.db.run(
-      `INSERT INTO auth_tokens (server_name, access_token, refresh_token, token_type, expires_at, scope, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, unixepoch())
+      `INSERT INTO auth_tokens (server_name, access_token, refresh_token, token_type, expires_at, scope, issuer, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())
        ON CONFLICT(server_name) DO UPDATE SET
          access_token = excluded.access_token,
          refresh_token = excluded.refresh_token,
          token_type = excluded.token_type,
          expires_at = excluded.expires_at,
          scope = excluded.scope,
+         issuer = excluded.issuer,
          updated_at = excluded.updated_at`,
       [
         serverName,
@@ -1154,6 +1180,7 @@ export class McxDb {
         tokens.token_type,
         expiresAt,
         tokens.scope ?? null,
+        tokens.issuer ?? null,
       ],
     );
   }
