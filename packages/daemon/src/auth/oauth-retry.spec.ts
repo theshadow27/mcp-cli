@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { InvalidGrantError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { OAuthError, OAuthErrorCode } from "@modelcontextprotocol/client";
 import { tmpFile } from "am-i-done/tmp";
 import { McxDb } from "../db/state";
 import { metrics } from "../metrics";
@@ -333,7 +333,7 @@ describe("runOAuthFlowWithDcrRetry", () => {
           seenRefreshTokens.push(toks?.refresh_token);
           // First attempt: SDK refresh throws invalid_grant. Retry: no token.
           if (redirectCalls === 1) {
-            throw new InvalidGrantError("The refresh_token provided was invalid.");
+            throw new OAuthError(OAuthErrorCode.InvalidGrant, "The refresh_token provided was invalid.");
           }
           return "REDIRECT";
         },
@@ -362,7 +362,7 @@ describe("runOAuthFlowWithDcrRetry", () => {
         authFn: async (_provider, authOpts) => {
           if (authOpts.authorizationCode) return "AUTHORIZED";
           redirectCalls++;
-          if (redirectCalls === 1) throw new InvalidGrantError("invalid refresh");
+          if (redirectCalls === 1) throw new OAuthError(OAuthErrorCode.InvalidGrant, "invalid refresh");
           return "REDIRECT";
         },
         startCallbackServer: () => makeCallback(Promise.resolve("code-fresh")),
@@ -387,7 +387,7 @@ describe("runOAuthFlowWithDcrRetry", () => {
         {
           authFn: async (_provider, authOpts) => {
             if (authOpts.authorizationCode) return "AUTHORIZED";
-            throw new InvalidGrantError("still invalid");
+            throw new OAuthError(OAuthErrorCode.InvalidGrant, "still invalid");
           },
           startCallbackServer: () => {
             callbackNum++;
@@ -422,7 +422,7 @@ describe("runOAuthFlowWithDcrRetry", () => {
         authFn: async (_provider, authOpts) => {
           if (authOpts.authorizationCode) return "AUTHORIZED";
           redirectCalls++;
-          if (redirectCalls === 1) throw new InvalidGrantError("invalid");
+          if (redirectCalls === 1) throw new OAuthError(OAuthErrorCode.InvalidGrant, "invalid");
           return "REDIRECT";
         },
         startCallbackServer: () => makeCallback(Promise.resolve("code-x")),
@@ -489,7 +489,7 @@ describe("runOAuthFlowWithDcrRetry", () => {
           if (authOpts.authorizationCode) return "AUTHORIZED";
           redirectCalls++;
           // After the DCR retry, the second attempt hits the revoked token.
-          if (redirectCalls === 2) throw new InvalidGrantError("revoked");
+          if (redirectCalls === 2) throw new OAuthError(OAuthErrorCode.InvalidGrant, "revoked");
           return "REDIRECT";
         },
         startCallbackServer: () => {

@@ -13,7 +13,7 @@
  */
 
 import { AGENT_PROTOCOL_VERSION } from "@mcp-cli/core";
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 
 declare const self: Worker;
 

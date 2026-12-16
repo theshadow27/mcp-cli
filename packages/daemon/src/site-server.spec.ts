@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { AGENT_PROTOCOL_VERSION, ProtocolVersionMismatchError, SITE_SERVER_NAME, silentLogger } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { SiteServer, buildSiteToolCache, isWorkerEvent } from "./site-server";
 import { SITE_TOOLS } from "./site/tools";
 import type { WorkerClientTransport } from "./worker-transport";

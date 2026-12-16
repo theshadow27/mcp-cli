@@ -8,9 +8,7 @@
  * number of unused authorize attempts.
  */
 
-import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
-import { InvalidGrantError, OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { type OAuthClientProvider, OAuthError, OAuthErrorCode, auth } from "@modelcontextprotocol/client";
 import type { McxDb } from "../db/state";
 import { metrics } from "../metrics";
 import { type CallbackServer, OAuthCallbackTimeoutError, startCallbackServer } from "./callback-server";
@@ -33,20 +31,22 @@ export function _resetActiveAuthFlows(): void {
 
 /**
  * True when the error is an OAuth `invalid_grant` — i.e. the refresh_token
- * was rejected (revoked/rotated/expired). The SDK constructs an
- * `InvalidGrantError` for the `invalid_grant` code; the `errorCode` check is a
- * belt-and-suspenders guard against instanceof gaps (duplicate SDK copies).
+ * was rejected (revoked/rotated/expired).
  */
 function isInvalidGrantError(err: unknown): boolean {
-  if (err instanceof InvalidGrantError) return true;
-  return err instanceof OAuthError && err.errorCode === "invalid_grant";
+  return err instanceof OAuthError && err.code === OAuthErrorCode.InvalidGrant;
+}
+
+/** What one `auth()` pass is given: the start of a flow, or the redirect that completes it. */
+interface AuthPassOptions {
+  serverUrl: string;
+  scope?: string;
+  authorizationCode?: string;
+  iss?: string;
 }
 
 export interface OAuthRetryDeps {
-  authFn?: (
-    provider: OAuthClientProvider,
-    authOpts: { serverUrl: string; scope?: string; authorizationCode?: string },
-  ) => Promise<string>;
+  authFn?: (provider: OAuthClientProvider, authOpts: AuthPassOptions) => Promise<string>;
   startCallbackServer?: (port?: number) => CallbackServer;
 }
 
@@ -90,9 +90,7 @@ async function _runFlow(
   deps?: OAuthRetryDeps,
 ): Promise<"already_authorized" | "authenticated"> {
   const doAuth =
-    deps?.authFn ??
-    ((provider: OAuthClientProvider, authOpts: { serverUrl: string; scope?: string; authorizationCode?: string }) =>
-      auth(provider, authOpts));
+    deps?.authFn ?? ((provider: OAuthClientProvider, authOpts: AuthPassOptions) => auth(provider, authOpts));
   const makeCallback = deps?.startCallbackServer ?? startCallbackServer;
 
   // Two independent one-shot recoveries: a DCR timeout burns the keychain
@@ -124,7 +122,8 @@ async function _runFlow(
 
       // result === "REDIRECT" — browser opened; wait for the authorization code
       const code = await callback.waitForCode;
-      await doAuth(provider, { serverUrl, authorizationCode: code });
+      // The SDK refuses a code without `iss` from a server that advertises it (RFC 9207).
+      await doAuth(provider, { serverUrl, authorizationCode: code, iss: callback.iss });
       if (dcrRetried) {
         metrics.counter("oauth_dcr_retry_total", { server, outcome: "success" }).inc();
       }

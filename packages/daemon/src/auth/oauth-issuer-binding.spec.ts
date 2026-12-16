@@ -4,14 +4,17 @@
  * provider and the real SQLite schema against local HTTP servers.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { silentLogger } from "@mcp-cli/core";
+import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { tmpFile } from "am-i-done/tmp";
 import { McxDb } from "../db/state";
+import { ServerPool } from "../server-pool";
+import { makeConfig } from "../test-helpers";
 import { McpOAuthProvider, type OAuthProviderOpts } from "./oauth-provider";
+import { _resetActiveAuthFlows, runOAuthFlowWithDcrRetry } from "./oauth-retry";
 
 setDefaultTimeout(15_000);
+afterEach(() => _resetActiveAuthFlows());
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -25,7 +28,9 @@ function serve(fetch: (req: Request) => Response | Promise<Response>) {
 }
 
 /** An authorization server that records every token and registration request. */
-function authServer(options: { tokenEndpoint?: (params: URLSearchParams) => Response } = {}) {
+function authServer(
+  options: { tokenEndpoint?: (params: URLSearchParams) => Response; metadata?: Record<string, unknown> } = {},
+) {
   const tokenRequests: URLSearchParams[] = [];
   const registrations: unknown[] = [];
   const url: string = serve(async (req) => {
@@ -38,6 +43,7 @@ function authServer(options: { tokenEndpoint?: (params: URLSearchParams) => Resp
         registration_endpoint: `${url}/register`,
         response_types_supported: ["code"],
         code_challenge_methods_supported: ["S256"],
+        ...options.metadata,
       });
     }
     if (pathname === "/token") {
@@ -255,5 +261,176 @@ describe("Keychain client credentials", () => {
 
     expect(await auth(provider(db, url, opts), { serverUrl: url })).toBe("AUTHORIZED");
     expect(db.getTokens("srv")?.refresh_token).toBe("kc-client-2-rotated");
+  });
+});
+
+describe("tokens stamped by SDK 1.x with the discovery URL", () => {
+  test("survive a metadata issuer that names the server differently", async () => {
+    // 1.x did not compare the metadata's issuer with the URL it came from, and cached both.
+    const issuer = "https://issuer.example";
+    const as = authServer({ metadata: { issuer } });
+    const url = resourceServer(
+      () => as.url,
+      () => "access-1",
+    );
+    const db = legacyDb("expired");
+    db.saveClientInfo("srv", { client_id: "old-client", issuer: as.url });
+    db.saveTokens("srv", {
+      access_token: "expired",
+      refresh_token: "old-refresh",
+      token_type: "Bearer",
+      issuer: as.url,
+    });
+    db.saveDiscoveryState("srv", {
+      authorizationServerUrl: as.url,
+      authorizationServerMetadata: {
+        issuer,
+        authorization_endpoint: `${as.url}/authorize`,
+        token_endpoint: `${as.url}/token`,
+        response_types_supported: ["code"],
+      },
+    });
+
+    await listTools(db, url);
+
+    expect(as.registrations).toHaveLength(0);
+    expect(as.tokenRequests.map((p) => p.get("refresh_token"))).toEqual(["old-refresh"]);
+    expect(db.getTokens("srv")?.issuer).toBe(issuer);
+  });
+
+  test("load when the stamp differs only by a trailing slash", async () => {
+    const as = authServer();
+    const url = resourceServer(
+      () => as.url,
+      () => "access-1",
+    );
+    const db = legacyDb("expired");
+    db.saveTokens("srv", {
+      access_token: "e",
+      refresh_token: "old-refresh",
+      token_type: "Bearer",
+      issuer: `${as.url}/`,
+    });
+
+    await listTools(db, url);
+
+    expect(as.registrations).toHaveLength(0);
+    expect(as.tokenRequests.map((p) => p.get("refresh_token"))).toEqual(["old-refresh"]);
+  });
+});
+
+describe("Keychain tokens", () => {
+  test("are not copied into the database when the SDK stamps them", async () => {
+    const as = authServer();
+    const url = resourceServer(
+      () => as.url,
+      () => "never",
+    );
+    const db = new McxDb(tmpFile("oauth-kc-tokens.db").path);
+    cleanups.push(() => db.close());
+    const opts = { readKeychain: async () => ({ accessToken: "kc-access", clientId: "kc-client" }) };
+
+    expect(await auth(provider(db, url, opts), { serverUrl: url })).toBe("REDIRECT");
+
+    expect(db.getTokens("srv")).toBeUndefined();
+    expect(db.getClientInfo("srv")).toBeUndefined();
+  });
+
+  test("re-saving an expired token keeps its expiry", () => {
+    const db = legacyDb("expired");
+    const expiry = Date.now() - 60_000;
+    db.getDatabase().run("UPDATE auth_tokens SET expires_at = ?", [expiry]);
+    const tokens = db.getTokens("srv");
+    if (!tokens) throw new Error("no tokens");
+
+    db.saveTokens("srv", { ...tokens, issuer: "https://issuer.example" });
+
+    expect(db.getTokenExpiry("srv")).toBe(expiry);
+  });
+});
+
+/**
+ * `mcx auth` end to end: real `auth()`, the real callback server, and a "browser" that
+ * follows the authorization URL straight back to it.
+ */
+async function runFlow(db: McxDb, url: string, issuer: string, opts: OAuthProviderOpts = {}) {
+  return runOAuthFlowWithDcrRetry(
+    "srv",
+    url,
+    db,
+    { readKeychain: async () => null, ...opts },
+    {
+      authFn: (p, authOpts) => {
+        p.redirectToAuthorization = async (authorizationUrl: URL) => {
+          const callback = new URL(authorizationUrl.searchParams.get("redirect_uri") ?? "");
+          callback.search = new URLSearchParams({ code: "the-code", iss: issuer }).toString();
+          await fetch(callback);
+        };
+        return auth(p, authOpts);
+      },
+    },
+  );
+}
+
+describe("mcx auth flow", () => {
+  test("passes the callback's iss to a server that advertises it", async () => {
+    const as = authServer({ metadata: { authorization_response_iss_parameter_supported: true } });
+    const url = resourceServer(
+      () => as.url,
+      () => "access-1",
+    );
+    const db = new McxDb(tmpFile("oauth-iss.db").path);
+    cleanups.push(() => db.close());
+
+    expect(await runFlow(db, url, as.url)).toBe("authenticated");
+    expect(db.getTokens("srv")?.issuer).toBe(as.url);
+  });
+
+  test("an invalid_grant from the token endpoint falls back to the browser", async () => {
+    const as = authServer({
+      tokenEndpoint: (params) =>
+        params.get("grant_type") === "refresh_token"
+          ? Response.json({ error: "invalid_grant" }, { status: 400 })
+          : Response.json({ access_token: "new-access", token_type: "Bearer" }),
+    });
+    const url = resourceServer(
+      () => as.url,
+      () => "new-access",
+    );
+    const db = new McxDb(tmpFile("oauth-invalid-grant.db").path);
+    cleanups.push(() => db.close());
+    const readKeychain = async () => ({ accessToken: "old", refreshToken: "revoked", clientId: "kc-client" });
+
+    expect(await runFlow(db, url, as.url, { readKeychain })).toBe("authenticated");
+
+    // The SDK retries the refresh once by itself before the flow drops the Keychain tokens.
+    expect(as.tokenRequests.map((p) => p.get("grant_type"))).toEqual([
+      "refresh_token",
+      "refresh_token",
+      "authorization_code",
+    ]);
+    expect(db.getTokens("srv")?.access_token).toBe("new-access");
+  });
+});
+
+describe("a configured Authorization header", () => {
+  test("is sent instead of a stored OAuth token", async () => {
+    const as = authServer();
+    const url = resourceServer(
+      () => as.url,
+      () => "configured",
+    );
+    const db = legacyDb("stored");
+    const pool = new ServerPool(
+      makeConfig({ srv: { type: "http", url, headers: { Authorization: "Bearer configured" } } }),
+      db,
+      undefined,
+      silentLogger,
+    );
+    cleanups.push(() => pool.closeAll());
+
+    await pool.listTools("srv");
+    // The server answers `tools/list` only to the configured bearer, so an empty list is success.
+    expect(pool.listServers()[0]?.state).toBe("connected");
   });
 });

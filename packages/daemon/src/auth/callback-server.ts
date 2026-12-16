@@ -14,6 +14,8 @@ export interface CallbackServer {
   port: number;
   /** Resolves with the authorization code when received */
   waitForCode: Promise<string>;
+  /** RFC 9207 `iss` of the redirect that delivered the code, if the server sent one. */
+  readonly iss?: string;
   /** Stop the server immediately */
   stop: () => void;
 }
@@ -49,6 +51,7 @@ export function startCallbackServer(preferredPort?: number): CallbackServer {
   });
 
   let stopped = false;
+  let iss: string | undefined;
   const server = Bun.serve({
     port: preferredPort ?? 0, // explicit or random available port
     hostname: "localhost",
@@ -69,6 +72,7 @@ export function startCallbackServer(preferredPort?: number): CallbackServer {
         }
 
         if (code) {
+          iss = url.searchParams.get("iss") ?? undefined;
           resolveCode(code);
           // Auto-stop after brief delay to ensure response is sent
           safeSetTimeout(() => {
@@ -113,6 +117,9 @@ export function startCallbackServer(preferredPort?: number): CallbackServer {
     url,
     port,
     waitForCode,
+    get iss() {
+      return iss;
+    },
     stop() {
       if (!stopped) {
         stopped = true;

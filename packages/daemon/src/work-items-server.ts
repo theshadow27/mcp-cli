@@ -33,11 +33,9 @@ import {
   resolveRealpath,
   workItemStateNamespace,
 } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, Server, type Tool } from "@modelcontextprotocol/server";
+import type { Transport } from "@modelcontextprotocol/server";
 import type { DomainWorkItems, WorkItemDb } from "./db/work-items";
 import { type DomainScope, domainScopeFromMeta } from "./domain-scope";
 
@@ -397,15 +395,15 @@ export class WorkItemsServer {
 
     this.server = new Server({ name: WORK_ITEMS_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    this.server.setRequestHandler("tools/list", async () => ({
       tools: TOOLS.map((t) => ({
         name: t.name,
         description: t.description,
-        inputSchema: t.inputSchema,
+        inputSchema: t.inputSchema as Tool["inputSchema"],
       })),
     }));
 
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    this.server.setRequestHandler("tools/call", async (request) => {
       const { name, arguments: args } = request.params;
       const a = args ?? {};
 

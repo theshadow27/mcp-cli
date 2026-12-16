@@ -5,13 +5,6 @@
  * disconnected after idle timeout.
  */
 
-import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-
 import type {
   JsonSchema,
   Logger,
@@ -44,6 +37,16 @@ import {
   isSseConfig,
   isStdioConfig,
 } from "@mcp-cli/core";
+import {
+  Client,
+  SSEClientTransport,
+  SdkError,
+  SdkErrorCode,
+  SdkHttpError,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import type { OAuthClientProvider, Transport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { McpOAuthProvider } from "./auth/oauth-provider";
 import type { McxDb } from "./db/state";
 import { createHttpStreamGuard } from "./http-stream-guard";
@@ -330,8 +333,15 @@ export class ServerPool {
       let authProvider: OAuthClientProvider | undefined;
       const config = conn.resolved.config;
       if (this.db && (isSseConfig(config) || isHttpConfig(config))) {
-        const { clientId, clientSecret, callbackPort, scope } = config;
-        authProvider = new McpOAuthProvider(name, config.url, this.db, { clientId, clientSecret, callbackPort, scope });
+        const { clientId, clientSecret, callbackPort, scope, headers } = config;
+        const configuredAuthorization = headers !== undefined && new Headers(headers).has("authorization");
+        authProvider = new McpOAuthProvider(name, config.url, this.db, {
+          clientId,
+          clientSecret,
+          callbackPort,
+          scope,
+          configuredAuthorization,
+        });
       }
 
       let lastErr: Error = new Error("Connection failed");
@@ -757,7 +767,7 @@ export class ServerPool {
       const callParams = { name: toolName, arguments: args, ...(options.meta ? { _meta: options.meta } : {}) };
 
       try {
-        return await client.callTool(callParams, undefined, { timeout: budgetMs });
+        return await client.callTool(callParams, { timeout: budgetMs });
       } catch (err) {
         // Surface non-transient errors immediately (auth, config, etc.)
         if (!isTransientCallError(err)) throw err;
@@ -771,7 +781,7 @@ export class ServerPool {
         const reconnected = await this.ensureConnected(serverName);
         if (!reconnected.client) throw new Error(`Reconnect to "${serverName}" failed`);
 
-        return await reconnected.client.callTool(callParams, undefined, {
+        return await reconnected.client.callTool(callParams, {
           timeout: callBudgetMs(deadlineMs, serverName, toolName, "reconnecting after a transient failure"),
         });
       }
@@ -1145,6 +1155,7 @@ export function isTransientCallError(err: unknown): boolean {
 
   // NOT transient: auth failures, bad config, missing tools/servers
   if (
+    (err instanceof SdkHttpError && (err.status === 401 || err.status === 403)) ||
     msg.includes("401") ||
     msg.includes("403") ||
     msg.includes("unauthorized") ||
@@ -1155,6 +1166,14 @@ export function isTransientCallError(err: unknown): boolean {
     msg.includes("not allowed")
   ) {
     return false;
+  }
+
+  // A request the HTTP transport could not complete: a dropped session, a gateway error.
+  if (
+    err instanceof SdkHttpError ||
+    (err instanceof SdkError && err.code === SdkErrorCode.ClientHttpUnexpectedContent)
+  ) {
+    return true;
   }
 
   // Stale connection / disconnected patterns
@@ -1302,8 +1321,7 @@ export function wrapTransportError(serverName: string, config: ServerConfig, raw
       msg.includes("exit code") ||
       msg.includes("killed") ||
       msg.includes("spawn") ||
-      msg.includes("connection closed") ||
-      msg.includes("mcp error -32000")
+      msg.includes("connection closed")
     ) {
       return new Error(
         `${prefix} process exited unexpectedly. Check server logs or run the command manually: ${config.command} ${(config.args ?? []).join(" ")}`,

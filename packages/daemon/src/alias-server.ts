@@ -14,11 +14,9 @@ import type {
   ToolInfo,
 } from "@mcp-cli/core";
 import { ALIAS_SERVER_NAME, bundleAlias, computeSourceHash, formatToolSignature, spawnCapture } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, Server, type Tool } from "@modelcontextprotocol/server";
+import type { Transport } from "@modelcontextprotocol/server";
 import type { McxDb } from "./db/state";
 
 import { workerPath } from "./worker-path";
@@ -134,15 +132,15 @@ export class AliasServer {
     // Create MCP server
     this.server = new Server({ name: ALIAS_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    this.server.setRequestHandler("tools/list", async () => ({
       tools: this.currentAliases.map((a) => ({
         name: a.name,
         description: a.description,
-        inputSchema: a.inputSchema,
+        inputSchema: a.inputSchema as Tool["inputSchema"],
       })),
     }));
 
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    this.server.setRequestHandler("tools/call", async (request) => {
       const { name, arguments: args } = request.params;
       const aliasDef = this.currentAliases.find((a) => a.name === name);
       if (!aliasDef) {

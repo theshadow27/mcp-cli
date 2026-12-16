@@ -18,7 +18,7 @@ import {
   consoleLogger,
   formatToolSignature,
 } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client } from "@modelcontextprotocol/client";
 import type { DbUpsertSession } from "./abstract-worker-server";
 import { closeClientWithTimeout } from "./close-timeout";
 import type { McxDb } from "./db/state";

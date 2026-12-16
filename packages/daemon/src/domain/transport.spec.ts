@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { WireUnsafeError } from "@mcp-cli/core";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { DomainWorkerTransport, checkedControlMessage } from "./transport";
 
 /** Stands in for the worker's `self` — records what would cross the boundary. */

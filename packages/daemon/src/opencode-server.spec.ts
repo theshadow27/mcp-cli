@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { OPENCODE_SERVER_NAME, silentLogger } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { testOptions } from "../../../test/test-options";
 import { McxDb } from "./db/state";
 import { MetricsCollector } from "./metrics";

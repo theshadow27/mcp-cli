@@ -535,7 +535,7 @@ packages/
 ```
 
 - **Runtime:** [Bun](https://bun.sh) (build, test, compile, SQLite)
-- **Prod dependencies:** `@modelcontextprotocol/sdk`, `zod` (v4)
+- **Prod dependencies:** `@modelcontextprotocol/client`, `@modelcontextprotocol/server`, `zod` (v4)
 - **Transports:** stdio, SSE, Streamable HTTP
 - **State:** `~/.mcp-cli/` — SQLite db (servers, aliases, work items, spans, events), PID file, Unix socket
 - **Event bus:** unified per-daemon stream with server-side filtering; consumed by `mcx monitor`, phase scripts (`ctx.waitForEvent`), and automation modules

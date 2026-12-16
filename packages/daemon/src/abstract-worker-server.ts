@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { Logger, NdjsonRecorder } from "@mcp-cli/core";
 import { AGENT_PROTOCOL_VERSION, ProtocolVersionMismatchError, consoleLogger, resolveRealpath } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client } from "@modelcontextprotocol/client";
 import { closeClientWithTimeout } from "./close-timeout";
 import type { McxDb } from "./db/state";
 import { type MetricsCollector, metrics as defaultMetrics } from "./metrics";

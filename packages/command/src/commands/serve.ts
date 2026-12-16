@@ -14,8 +14,7 @@
 
 import { ALIAS_SERVER_NAME } from "@mcp-cli/core";
 import type { IpcMethod, ToolInfo } from "@mcp-cli/core";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, type ListToolsResult, Server } from "@modelcontextprotocol/server";
 import { BunStdioServerTransport } from "../bun-stdio-transport";
 import { extractJqArg, injectJqParam, processJqResult } from "../jq/jq-support";
 import { splitServerTool } from "../parse";
@@ -361,11 +360,12 @@ export async function cmdServe(): Promise<void> {
     { capabilities: { tools: { listChanged: true } } },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => handleListTools(curated, ipcCall));
+  server.setRequestHandler("tools/list", async () => (await handleListTools(curated, ipcCall)) as ListToolsResult);
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler("tools/call", async (req) => {
     const { name, arguments: args } = req.params;
-    return handleCallTool(name, args as Record<string, unknown> | undefined, curated, ipcCall);
+    const result = await handleCallTool(name, args as Record<string, unknown> | undefined, curated, ipcCall);
+    return result as CallToolResult;
   });
 
   const transport = new BunStdioServerTransport();
