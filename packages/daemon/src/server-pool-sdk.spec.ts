@@ -7,8 +7,10 @@ import { NO_DOMAIN_ID, silentLogger } from "@mcp-cli/core";
 import type { ServerConfig } from "@mcp-cli/core";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { tmpFile } from "am-i-done/tmp";
 import { echoHttpServerConfig, echoServerConfig, echoSseServerConfig, startMockServer } from "../../../test/harness";
 import type { MockServer } from "../../../test/harness";
+import { McxDb } from "./db/state";
 import { createWorkerDomainLink } from "./domain-link";
 import { DOMAIN_META_KEY } from "./domain-scope";
 import { ServerPool, isRetryableError, isTransientCallError, wrapTransportError } from "./server-pool";
@@ -187,5 +189,103 @@ describe("errors from an HTTP server", () => {
 
     expect(isRetryableError(error, "http")).toBe(true);
     expect(wrapTransportError("srv", { type: "http", url }, error).message).toContain("could not connect to");
+  });
+});
+
+/** A stdio server declaring `capabilities`; `respond` is JS mapping a request's `method` and `params` to its result. */
+function stdioServer(capabilities: object, respond: string): ServerConfig {
+  const script = `
+    const respond = ${respond};
+    for await (const line of console) {
+      const { id, method, params } = JSON.parse(line);
+      if (id === undefined) continue;
+      const result = method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: ${JSON.stringify(capabilities)}, serverInfo: { name: "s", version: "0" } }
+        : respond(method, params);
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+    }`;
+  return { command: process.execPath, args: ["-e", script] };
+}
+
+describe("output schemas", () => {
+  const schemas = {
+    "draft-04": {
+      $schema: "http://json-schema.org/draft-04/schema#",
+      type: "object",
+      properties: { n: { type: "number" } },
+    },
+    "tuple items": { type: "object", properties: { n: { type: "array", items: [{ type: "number" }] } } },
+    strict: { type: "object", properties: { n: { type: "number" } } },
+  };
+  const server = stdioServer(
+    { tools: {} },
+    `(method) => method === "tools/list"
+      ? { tools: Object.entries(${JSON.stringify(schemas)}).map(([name, outputSchema]) => ({ name, inputSchema: { type: "object" }, outputSchema })) }
+      : { content: [{ type: "text", text: "ran" }], structuredContent: { n: "not a number" } }`,
+  );
+
+  test.each(["draft-04", "tuple items"])("one the SDK cannot compile (%s) does not block the call", async (tool) => {
+    expect(text(await pool(server).callTool("srv", tool, {}))).toBe("ran");
+  });
+
+  test("one that compiles is still enforced", async () => {
+    await expect(pool(server).callTool("srv", "strict", {})).rejects.toThrow("output schema");
+  });
+});
+
+describe("tool listing", () => {
+  const names = async (config: ServerConfig) => (await pool(config).listTools("srv")).map((t) => t.name);
+
+  test("includes a server that does not declare the tools capability", async () => {
+    const server = stdioServer({}, `() => ({ tools: [{ name: "undeclared", inputSchema: { type: "object" } }] })`);
+
+    expect(await names(server)).toEqual(["undeclared"]);
+  });
+
+  test("aggregates every page", async () => {
+    const server = stdioServer(
+      { tools: {} },
+      `(method, params) => params?.cursor
+        ? { tools: [{ name: "second", inputSchema: { type: "object" } }] }
+        : { tools: [{ name: "first", inputSchema: { type: "object" } }], nextCursor: "2" }`,
+    );
+
+    expect(await names(server)).toEqual(["first", "second"]);
+  });
+
+  test("keeps the first page when pagination never ends", async () => {
+    const server = stdioServer(
+      { tools: {} },
+      `(method, params) => {
+        const page = Number(params?.cursor ?? 0);
+        return { tools: [{ name: "page" + page, inputSchema: { type: "object" } }], nextCursor: String(page + 1) };
+      }`,
+    );
+
+    expect(await names(server)).toEqual(["page0"]);
+  });
+});
+
+describe("a configured header fetch cannot send", () => {
+  const cases: Array<["http" | "sse", Record<string, string>, string]> = [
+    ["http", { "X-Key": "hush\nhush" }, 'value of header "X-Key"'],
+    ["sse", { "X-Key": "hush\nhush" }, 'value of header "X-Key"'],
+    ["http", { "Authorization: Bearer hush": "x" }, "header number 1"],
+  ];
+
+  test.each(cases)("over %s %j fails the connection without repeating it", async (type, headers, expected) => {
+    const db = new McxDb(tmpFile("bad-header.db").path);
+    const config: ServerConfig = { type, url: "http://localhost:1/mcp", headers };
+    const p = new ServerPool(makeConfig({ srv: config }), db, undefined, silentLogger);
+    cleanups.push(
+      () => db.close(),
+      () => p.closeAll(),
+    );
+
+    const error = (await p.listTools("srv").catch((e: unknown) => e)) as Error;
+
+    expect(error.message).toContain(expected);
+    expect(error.message).not.toContain("hush");
+    expect(p.listServers()[0]?.state).toBe("error");
   });
 });

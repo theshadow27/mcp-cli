@@ -43,7 +43,14 @@ interface AuthPassOptions {
   scope?: string;
   authorizationCode?: string;
   iss?: string;
+  skipIssuerMetadataValidation?: boolean;
 }
+
+/** Provider options, plus the server's opt-out from the `auth()` issuer check. */
+type OAuthFlowOptions = Pick<
+  OAuthProviderOpts,
+  "clientId" | "clientSecret" | "callbackPort" | "scope" | "readKeychain" | "skipKeychainTokens"
+> & { skipIssuerMetadataValidation?: boolean };
 
 export interface OAuthRetryDeps {
   authFn?: (provider: OAuthClientProvider, authOpts: AuthPassOptions) => Promise<string>;
@@ -62,10 +69,7 @@ export async function runOAuthFlowWithDcrRetry(
   server: string,
   serverUrl: string,
   db: McxDb,
-  opts: Pick<
-    OAuthProviderOpts,
-    "clientId" | "clientSecret" | "callbackPort" | "scope" | "readKeychain" | "skipKeychainTokens"
-  >,
+  opts: OAuthFlowOptions,
   deps?: OAuthRetryDeps,
 ): Promise<"already_authorized" | "authenticated"> {
   if (activeAuthFlows.has(server)) {
@@ -83,15 +87,13 @@ async function _runFlow(
   server: string,
   serverUrl: string,
   db: McxDb,
-  opts: Pick<
-    OAuthProviderOpts,
-    "clientId" | "clientSecret" | "callbackPort" | "scope" | "readKeychain" | "skipKeychainTokens"
-  >,
+  opts: OAuthFlowOptions,
   deps?: OAuthRetryDeps,
 ): Promise<"already_authorized" | "authenticated"> {
   const doAuth =
     deps?.authFn ?? ((provider: OAuthClientProvider, authOpts: AuthPassOptions) => auth(provider, authOpts));
   const makeCallback = deps?.startCallbackServer ?? startCallbackServer;
+  const skipIssuerMetadataValidation = opts.skipIssuerMetadataValidation === true;
 
   // Two independent one-shot recoveries: a DCR timeout burns the keychain
   // client_id; an invalid_grant burns the keychain tokens. Each gets its own
@@ -115,7 +117,7 @@ async function _runFlow(
       provider.setRedirectUrl(callback.url);
       const authScope = provider.getEffectiveScope() ?? DEFAULT_OAUTH_SCOPE;
 
-      const result = await doAuth(provider, { serverUrl, scope: authScope });
+      const result = await doAuth(provider, { serverUrl, scope: authScope, skipIssuerMetadataValidation });
       if (result === "AUTHORIZED") {
         return "already_authorized";
       }
@@ -123,7 +125,12 @@ async function _runFlow(
       // result === "REDIRECT" — browser opened; wait for the authorization code
       const code = await callback.waitForCode;
       // The SDK refuses a code without `iss` from a server that advertises it (RFC 9207).
-      await doAuth(provider, { serverUrl, authorizationCode: code, iss: callback.iss });
+      await doAuth(provider, {
+        serverUrl,
+        authorizationCode: code,
+        iss: callback.iss,
+        skipIssuerMetadataValidation,
+      });
       if (dcrRetried) {
         metrics.counter("oauth_dcr_retry_total", { server, outcome: "success" }).inc();
       }

@@ -19,6 +19,13 @@ export interface BaseServerConfig {
   /** Optional: OAuth scope to request (e.g. "openid email profile" for OIDC providers) */
   scope?: string;
   /**
+   * Optional: accept OAuth authorization server metadata whose `issuer` differs
+   * from the URL it was fetched for (RFC 8414 §3.3). Default false. It turns
+   * off a protection against authorization server mix-up, so set it only for a
+   * server you trust.
+   */
+  skipIssuerMetadataValidation?: boolean;
+  /**
    * Optional: max tool calls per window, e.g. "3/s", "30/m", "1000/h".
    * Falls back to the MCX_RATE_LIMIT_<SERVER> env var when unset. The window
    * may not exceed 24h. A call is rejected rather than queued when its slot

@@ -158,6 +158,17 @@ mcx telemetry                       # show telemetry status
 mcx telemetry off                   # opt out of telemetry (see PRIVACY.md)
 ```
 
+#### OAuth requirements
+
+- **Token endpoints must use https.** mcx refuses to send credentials to a plain-HTTP token endpoint unless the host is loopback (`localhost`, `127.0.0.1`, `::1`). There is no override; the authorization server has to serve that endpoint over https.
+- **The metadata `issuer` must match.** Authorization server metadata whose `issuer` differs from the URL it was fetched for (RFC 8414 §3.3), even if only by a trailing slash the issuer adds, is refused. For a server you trust, opt out in its config entry:
+
+  ```json
+  { "type": "http", "url": "https://mcp.example.com/mcp", "skipIssuerMetadataValidation": true }
+  ```
+
+  This removes a protection against authorization server mix-up, so set it only where needed. It applies to `mcx auth` and to the daemon's HTTP and SSE connections.
+
 ### Registry
 
 ```bash

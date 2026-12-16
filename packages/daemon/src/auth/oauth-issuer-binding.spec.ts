@@ -4,10 +4,12 @@
  * provider and the real SQLite schema against local HTTP servers.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { silentLogger } from "@mcp-cli/core";
-import { Client, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
+import { IPC_ERROR, type IpcMethod, type ServerConfig, silentLogger } from "@mcp-cli/core";
+import { Client, IssuerMismatchError, StreamableHTTPClientTransport, auth } from "@modelcontextprotocol/client";
 import { tmpFile } from "am-i-done/tmp";
 import { McxDb } from "../db/state";
+import type { RequestHandler } from "../handler-types";
+import { AuthHandlers } from "../handlers/auth";
 import { ServerPool } from "../server-pool";
 import { makeConfig } from "../test-helpers";
 import { McpOAuthProvider, type OAuthProviderOpts } from "./oauth-provider";
@@ -353,7 +355,12 @@ describe("Keychain tokens", () => {
  * `mcx auth` end to end: real `auth()`, the real callback server, and a "browser" that
  * follows the authorization URL straight back to it.
  */
-async function runFlow(db: McxDb, url: string, issuer: string, opts: OAuthProviderOpts = {}) {
+async function runFlow(
+  db: McxDb,
+  url: string,
+  issuer: string,
+  opts: OAuthProviderOpts & { skipIssuerMetadataValidation?: boolean } = {},
+) {
   return runOAuthFlowWithDcrRetry(
     "srv",
     url,
@@ -432,5 +439,140 @@ describe("a configured Authorization header", () => {
     await pool.listTools("srv");
     // The server answers `tools/list` only to the configured bearer, so an empty list is success.
     expect(pool.listServers()[0]?.state).toBe("connected");
+  });
+});
+
+function freshDb(): McxDb {
+  const db = new McxDb(tmpFile("oauth-fresh.db").path);
+  cleanups.push(() => db.close());
+  return db;
+}
+
+function poolFor(db: McxDb, config: ServerConfig): ServerPool {
+  const pool = new ServerPool(makeConfig({ srv: config }), db, undefined, silentLogger);
+  cleanups.push(() => pool.closeAll());
+  return pool;
+}
+
+const EXTERNAL_ISSUER = "https://issuer.example";
+const OPT_IN = '"skipIssuerMetadataValidation": true';
+
+describe("metadata that names another issuer", () => {
+  function setup() {
+    const as = authServer({ metadata: { issuer: EXTERNAL_ISSUER } });
+    const url = resourceServer(
+      () => as.url,
+      () => "access-1",
+    );
+    return { as, url };
+  }
+
+  test.each(["http", "sse"] as const)("is refused by default over %s, naming the setting", async (type) => {
+    const { as, url } = setup();
+    const db = legacyDb("expired");
+
+    await expect(poolFor(db, { type, url }).listTools("srv")).rejects.toThrow(OPT_IN);
+
+    expect(as.tokenRequests).toHaveLength(0);
+    expect(as.registrations).toHaveLength(0);
+  });
+
+  test.each(["http", "sse"] as const)("is accepted over %s when the server's config opts in", async (type) => {
+    const { as, url } = setup();
+    const pool = poolFor(legacyDb("expired"), { type, url, skipIssuerMetadataValidation: true });
+
+    // The fake speaks only Streamable HTTP, so the SSE connect still fails afterwards.
+    await Promise.allSettled([pool.listTools("srv")]);
+
+    expect(as.tokenRequests.map((p) => p.get("grant_type"))).toEqual(["refresh_token"]);
+  });
+
+  test("is refused by the mcx auth flow unless opted in", async () => {
+    const { url } = setup();
+
+    await expect(runFlow(freshDb(), url, EXTERNAL_ISSUER)).rejects.toBeInstanceOf(IssuerMismatchError);
+    expect(await runFlow(freshDb(), url, EXTERNAL_ISSUER, { skipIssuerMetadataValidation: true })).toBe(
+      "authenticated",
+    );
+  });
+
+  test.each([false, true])("reaches the auth handler's flow with opt-in=%p", async (skip) => {
+    const { url } = setup();
+    const config: ServerConfig = { type: "http", url, skipIssuerMetadataValidation: skip };
+    const pool = {
+      getServerUrl: () => url,
+      getDb: () => legacy,
+      getServerConfig: () => config,
+      restart: async () => {},
+    } as unknown as ServerPool;
+    const legacy = legacyDb("expired");
+    const handlers = new Map<IpcMethod, RequestHandler>();
+    new AuthHandlers(pool, (server, serverUrl, db, opts) =>
+      runOAuthFlowWithDcrRetry(server, serverUrl, db, { ...opts, readKeychain: async () => null }),
+    ).register(handlers);
+    const result = handlers.get("triggerAuth")?.({ server: "srv" }, {} as never);
+
+    if (skip) {
+      expect(await result).toMatchObject({ ok: true });
+    } else {
+      await expect(result).rejects.toMatchObject({
+        code: IPC_ERROR.INTERNAL_ERROR,
+        message: expect.stringContaining(OPT_IN),
+      });
+    }
+  });
+
+  test("is explained when a token expires during a session", async () => {
+    let bearer = "access-0";
+    let issuer = "";
+    const honest = authServer();
+    const other = setup().as;
+    issuer = honest.url;
+    const url = resourceServer(
+      () => issuer,
+      () => bearer,
+    );
+    const db = freshDb();
+    db.saveTokens("srv", { access_token: "access-0", refresh_token: "r", token_type: "Bearer" });
+    const pool = poolFor(db, { type: "http", url });
+    await pool.listTools("srv");
+
+    bearer = "revoked";
+    issuer = other.url;
+
+    await expect(pool.callTool("srv", "any", {})).rejects.toThrow(OPT_IN);
+  });
+});
+
+describe("a plain-http token endpoint on another host", () => {
+  test("is refused with a message that says why", async () => {
+    const as = authServer({ metadata: { token_endpoint: "http://auth.example/token" } });
+    const url = resourceServer(
+      () => as.url,
+      () => "access-1",
+    );
+    const db = legacyDb("expired");
+
+    await expect(poolFor(db, { type: "http", url }).listTools("srv")).rejects.toThrow(
+      'the token endpoint "http://auth.example/token" is plain HTTP',
+    );
+    expect(db.getTokens("srv")?.access_token).toBe("expired");
+  });
+});
+
+describe("a client registration still waiting for tokens", () => {
+  test("is not persisted when only the stored tokens are re-saved", () => {
+    const db = freshDb();
+    const tokens = { access_token: "a", refresh_token: "r", token_type: "Bearer" };
+    db.saveTokens("srv", tokens);
+    const p = provider(db, "http://localhost/mcp");
+    p.saveClientInformation({ client_id: "pending" });
+
+    // The SDK re-saving what it already holds, stamped with an issuer, proves nothing about the new client.
+    p.saveTokens({ ...tokens, issuer: EXTERNAL_ISSUER });
+    expect(db.getClientInfo("srv")).toBeUndefined();
+
+    p.saveTokens({ ...tokens, access_token: "b", issuer: EXTERNAL_ISSUER });
+    expect(db.getClientInfo("srv")?.client_id).toBe("pending");
   });
 });

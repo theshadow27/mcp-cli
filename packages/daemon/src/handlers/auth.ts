@@ -6,6 +6,7 @@ import {
   unwrapToolResult,
 } from "@mcp-cli/core";
 import type { IpcMethod, ServerAuthStatus } from "@mcp-cli/core";
+import { explainOAuthConfigError } from "../auth/oauth-config-errors";
 import { McpOAuthProvider } from "../auth/oauth-provider";
 import { runOAuthFlowWithDcrRetry } from "../auth/oauth-retry";
 import type { RequestHandler } from "../handler-types";
@@ -57,7 +58,7 @@ export class AuthHandlers {
 
       // Read OAuth config from server configuration
       const serverConfig = this.pool.getServerConfig(server);
-      const { clientId, clientSecret, callbackPort, scope } = serverConfig ?? {};
+      const { clientId, clientSecret, callbackPort, scope, skipIssuerMetadataValidation } = serverConfig ?? {};
 
       // Which store the credential came from — captured BEFORE --force deletes
       // the SQLite row below, so the failure message names the real source.
@@ -77,6 +78,7 @@ export class AuthHandlers {
           clientSecret,
           callbackPort,
           scope,
+          skipIssuerMetadataValidation,
           // The interactive `mcx auth` flow always mints a fresh mcx-owned token
           // and NEVER borrows the read-only Claude Code keychain token. Borrowing
           // it here was the bug (#2840 follow-up): a revoked keychain refresh_token
@@ -90,6 +92,8 @@ export class AuthHandlers {
           skipKeychainTokens: true,
         });
       } catch (err) {
+        const explained = explainOAuthConfigError(server, err);
+        if (explained) throw Object.assign(explained, { code: IPC_ERROR.INTERNAL_ERROR });
         // Name the server + credential store + recovery path. The bare SDK
         // message ("The refresh_token provided was invalid.") gave no context.
         const detail = err instanceof Error ? err.message : String(err);

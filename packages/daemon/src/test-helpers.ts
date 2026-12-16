@@ -45,6 +45,7 @@ export function makeMockClient(overrides?: {
 }) {
   return {
     callTool: overrides?.callTool ?? mock(() => Promise.resolve({ content: [] })),
+    getServerCapabilities: () => ({ tools: {} }),
     listTools: overrides?.listTools ?? mock(() => Promise.resolve({ tools: [] })),
     close: overrides?.close ?? mock(() => Promise.resolve()),
   };

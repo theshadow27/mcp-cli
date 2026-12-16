@@ -47,9 +47,11 @@ import {
 } from "@modelcontextprotocol/client";
 import type { OAuthClientProvider, Transport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { explainOAuthConfigError } from "./auth/oauth-config-errors";
 import { McpOAuthProvider } from "./auth/oauth-provider";
 import type { McxDb } from "./db/state";
 import { createHttpStreamGuard } from "./http-stream-guard";
+import { lenientSchemaValidator } from "./lenient-schema-validator";
 import { metrics } from "./metrics";
 import { getProcessStartTime } from "./process-identity";
 import { killPid } from "./process-util";
@@ -334,7 +336,8 @@ export class ServerPool {
       const config = conn.resolved.config;
       if (this.db && (isSseConfig(config) || isHttpConfig(config))) {
         const { clientId, clientSecret, callbackPort, scope, headers } = config;
-        const configuredAuthorization = headers !== undefined && new Headers(headers).has("authorization");
+        // A plain key scan: `new Headers()` throws on a bad entry, and this is outside the try.
+        const configuredAuthorization = Object.keys(headers ?? {}).some((key) => key.toLowerCase() === "authorization");
         authProvider = new McpOAuthProvider(name, config.url, this.db, {
           clientId,
           clientSecret,
@@ -445,7 +448,7 @@ export class ServerPool {
   private async refreshTools(conn: ServerConnection): Promise<void> {
     if (!conn.client) return;
     try {
-      const { tools } = await conn.client.listTools();
+      const tools = await this.fetchTools(conn.name, conn.client);
       conn.tools.clear();
       const { allowedTools, disabledTools } = conn.resolved.config;
       for (const tool of tools) {
@@ -468,6 +471,23 @@ export class ServerPool {
     } catch (err) {
       this.logger.error(`[pool] Failed to list tools for "${conn.name}": ${err}`);
     }
+  }
+
+  /**
+   * The tools a server offers. `Client.listTools()` sends nothing to a server
+   * that did not declare the capability, and discards every page when the
+   * pagination never ends; both cases ask for the first page directly.
+   */
+  private async fetchTools(name: string, client: Client) {
+    if (client.getServerCapabilities()?.tools) {
+      try {
+        return (await client.listTools()).tools;
+      } catch (err) {
+        if (!(err instanceof SdkError && err.code === SdkErrorCode.ListPaginationExceeded)) throw err;
+        this.logger.warn(`[pool] Server "${name}": tools/list pagination did not end, keeping the first page`);
+      }
+    }
+    return (await client.request({ method: "tools/list" })).tools;
   }
 
   /** Attach a stderr listener to a stdio transport for capture and forwarding. */
@@ -769,6 +789,8 @@ export class ServerPool {
       try {
         return await client.callTool(callParams, { timeout: budgetMs });
       } catch (err) {
+        const explained = explainOAuthConfigError(serverName, err);
+        if (explained) throw explained;
         // Surface non-transient errors immediately (auth, config, etc.)
         if (!isTransientCallError(err)) throw err;
 
@@ -1203,7 +1225,10 @@ async function defaultConnect(
   signal?: AbortSignal,
 ): ReturnType<ConnectFn> {
   const transport = createTransport(name, config, authProvider);
-  const client = new Client({ name: `mcp-cli/${name}`, version: "0.1.0" });
+  const client = new Client(
+    { name: `mcp-cli/${name}`, version: "0.1.0" },
+    { jsonSchemaValidator: lenientSchemaValidator() },
+  );
 
   // When the signal fires (timeout), force-close the transport to abort
   // hanging connections — especially SSE EventSource which retries internally.
@@ -1228,6 +1253,27 @@ async function defaultConnect(
  */
 const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 
+class InvalidHeaderError extends Error {}
+
+/**
+ * Rejects a header `fetch` would refuse, without repeating its value. A name is
+ * quoted only when it is well formed: a malformed one may hold the whole line.
+ */
+function assertValidHeaders(headers: Record<string, string> | undefined): void {
+  for (const [index, [key, value]] of Object.entries(headers ?? {}).entries()) {
+    const wellFormed = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key);
+    try {
+      new Headers([[key, value]]);
+    } catch {
+      throw new InvalidHeaderError(
+        wellFormed
+          ? `the configured value of header "${key}" is not a valid HTTP header value`
+          : `configured header number ${index + 1} does not have a valid HTTP header name`,
+      );
+    }
+  }
+}
+
 function createTransport(name: string, config: ServerConfig, authProvider?: OAuthClientProvider): Transport {
   if (isStdioConfig(config)) {
     const mergedEnv = buildChildEnv(process.env as Record<string, string | undefined>, config.env);
@@ -1243,8 +1289,10 @@ function createTransport(name: string, config: ServerConfig, authProvider?: OAut
   }
 
   if (isHttpConfig(config)) {
+    assertValidHeaders(config.headers);
     return new StreamableHTTPClientTransport(new URL(config.url), {
       authProvider,
+      skipIssuerMetadataValidation: config.skipIssuerMetadataValidation === true,
       requestInit: config.headers ? { headers: config.headers } : undefined,
       // #3447: the SDK reopens the standalone notification stream forever, with
       // no reachable cap and no error, when a server closes it on every open.
@@ -1264,8 +1312,10 @@ function createTransport(name: string, config: ServerConfig, authProvider?: OAut
   }
 
   if (isSseConfig(config)) {
+    assertValidHeaders(config.headers);
     return new SSEClientTransport(new URL(config.url), {
       authProvider,
+      skipIssuerMetadataValidation: config.skipIssuerMetadataValidation === true,
       requestInit: config.headers ? { headers: config.headers } : undefined,
     });
   }
@@ -1306,6 +1356,11 @@ export function wrapTransportError(serverName: string, config: ServerConfig, raw
     ((err as unknown as Record<string, unknown>).code as string | undefined) ?? findCauseCode(err);
 
   const prefix = `Server "${serverName}"`;
+
+  // These already say what to change, and their text must not reach the matching below.
+  if (err instanceof InvalidHeaderError) return new Error(`${prefix} failed: ${err.message}`);
+  const oauthConfigError = explainOAuthConfigError(serverName, err);
+  if (oauthConfigError) return oauthConfigError;
 
   if (isStdioConfig(config)) {
     if (code === "ENOENT" || msg.includes("not found") || msg.includes("enoent")) {
