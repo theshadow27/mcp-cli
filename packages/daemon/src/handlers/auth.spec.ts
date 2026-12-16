@@ -128,6 +128,30 @@ describe("AuthHandlers – triggerAuth", () => {
       });
     }
   });
+
+  test("reports a failed code exchange as such, without blaming the stored credential", async () => {
+    const { CodeExchangeError } = await import("../auth/oauth-retry");
+    const { AuthHandlers } = await import("./auth");
+    const pool = mockPool({
+      getServerUrl: () => "https://mcp.example.com/v1/mcp",
+      getDb: () => ({ getTokens: () => null }),
+      getServerConfig: () => null,
+    });
+    const failingFlow = (async () => {
+      throw new CodeExchangeError("myserver", new Error("Invalid PKCE code_verifier"));
+    }) as unknown as typeof import("../auth/oauth-retry").runOAuthFlowWithDcrRetry;
+    const map = new Map<IpcMethod, RequestHandler>();
+    new AuthHandlers(pool, failingFlow).register(map);
+
+    const err = (await invoke(map, "triggerAuth")({ server: "myserver" }, {} as never).catch(
+      (e: unknown) => e,
+    )) as Error & { code?: number };
+
+    expect(err.code).toBe(IPC_ERROR.INTERNAL_ERROR);
+    expect(err.message).toContain("Invalid PKCE code_verifier");
+    expect(err.message).toContain("Stored tokens were not changed");
+    expect(err.message).not.toContain("The stored credential");
+  });
 });
 
 describe("AuthHandlers – authStatus", () => {

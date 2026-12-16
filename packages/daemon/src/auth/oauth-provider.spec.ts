@@ -416,12 +416,12 @@ describe("McpOAuthProvider", () => {
       const provider = createProvider(db);
 
       db.saveTokens("srv", { access_token: "tok", token_type: "Bearer" });
-      db.saveVerifier("srv", "pkce-123");
+      provider.saveCodeVerifier("pkce-123");
 
       provider.invalidateCredentials("client");
 
       expect(db.getTokens("srv")?.access_token).toBe("tok");
-      expect(db.getVerifier("srv")).toBe("pkce-123");
+      expect(provider.codeVerifier()).toBe("pkce-123");
       db.close();
     });
 
