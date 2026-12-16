@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { TRACING_SERVER_NAME } from "@mcp-cli/core";
+import type { Client } from "@modelcontextprotocol/client";
 import { testOptions } from "../../../test/test-options";
 import { McxDb } from "./db/state";
 import { TracingServer, buildTracingToolCache } from "./tracing-server";
@@ -64,9 +65,7 @@ describe("TracingServer", () => {
     mcxDb.recordSpan(span, overrides?.daemonId);
   }
 
-  function parseResult(
-    result: Awaited<ReturnType<typeof import("@modelcontextprotocol/sdk/client/index.js").Client.prototype.callTool>>,
-  ): Record<string, unknown> {
+  function parseResult(result: Awaited<ReturnType<Client["callTool"]>>): Record<string, unknown> {
     const content = result.content as Array<{ type: string; text: string }>;
     return JSON.parse(content[0].text);
   }

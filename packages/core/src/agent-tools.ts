@@ -16,20 +16,20 @@ import { DEFAULT_TIMEOUT_MS } from "./constants";
 // JSON Schema helpers (matches the shape MCP SDK expects)
 // ---------------------------------------------------------------------------
 
-/** A single JSON Schema property definition. */
-export interface JsonSchemaProperty {
+/** A single JSON Schema property definition. A type alias so it satisfies the SDK's JSON-object types. */
+export type JsonSchemaProperty = {
   type: string;
   description?: string;
-  enum?: readonly string[];
+  enum?: string[];
   items?: { type: string };
-}
+};
 
 /** The inputSchema shape every MCP tool uses. */
-export interface ToolInputSchema {
+export type ToolInputSchema = {
   readonly type: "object";
   readonly properties: Record<string, JsonSchemaProperty>;
-  readonly required?: readonly string[];
-}
+  readonly required?: string[];
+};
 
 /** A single MCP tool definition (name + description + inputSchema). */
 export interface AgentToolDef {
@@ -171,13 +171,13 @@ function applyOmit(
   properties: Record<string, JsonSchemaProperty>,
   required: readonly string[] | undefined,
   omit: readonly string[] | undefined,
-): { properties: Record<string, JsonSchemaProperty>; required?: readonly string[] } {
+): { properties: Record<string, JsonSchemaProperty>; required?: string[] } {
   if (!omit || omit.length === 0) {
-    return required && required.length > 0 ? { properties, required } : { properties };
+    return required && required.length > 0 ? { properties, required: [...required] } : { properties };
   }
   const set = new Set(omit);
   const filtered = required?.filter((r) => !set.has(r));
-  const result: { properties: Record<string, JsonSchemaProperty>; required?: readonly string[] } = {
+  const result: { properties: Record<string, JsonSchemaProperty>; required?: string[] } = {
     properties: Object.fromEntries(Object.entries(properties).filter(([k]) => !set.has(k))),
   };
   if (filtered && filtered.length > 0) result.required = filtered;

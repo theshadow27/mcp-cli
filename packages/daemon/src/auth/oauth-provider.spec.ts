@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
-import type { OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { OAuthTokens } from "@modelcontextprotocol/server";
 import { tmpFile } from "am-i-done/tmp";
 import { McxDb } from "../db/state";
 import type { KeychainTokens } from "./keychain";

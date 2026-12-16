@@ -15,7 +15,7 @@ import {
   silentLogger,
   startSpan,
 } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import {
   AbstractWorkerServer,
   BASE_WORKER_EVENT_TYPES,

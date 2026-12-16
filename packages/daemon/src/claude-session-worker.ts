@@ -32,8 +32,7 @@ import {
   silentLogger,
   startSpan,
 } from "@mcp-cli/core";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server, type Tool } from "@modelcontextprotocol/server";
 import { type ClaudeResolution, isResolved, resolveClaudeForSpawn } from "./claude-session/binary-resolver";
 import type { PermissionRule, PermissionStrategy } from "./claude-session/permission-router";
 import type { SessionEvent } from "./claude-session/session-state";
@@ -1019,15 +1018,15 @@ async function startServer(wsPort?: number, quiet?: boolean): Promise<number> {
   // Start MCP Server
   mcpServer = new Server({ name: CLAUDE_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-  mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcpServer.setRequestHandler("tools/list", async () => ({
     tools: CLAUDE_TOOLS.map((t) => ({
       name: t.name,
       description: t.description,
-      inputSchema: t.inputSchema,
+      inputSchema: t.inputSchema as Tool["inputSchema"],
     })),
   }));
 
-  mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+  mcpServer.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     return handleToolCall(name, args ?? {});
   });

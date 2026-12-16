@@ -18,8 +18,7 @@
  */
 
 import { type DomainWorkerMessage, WireUnsafeError, assertWireSafe, findWireUnsafeValue } from "@mcp-cli/core";
-import type { TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, TransportSendOptions } from "@modelcontextprotocol/server";
 import { WIRE_UNSAFE_ERROR_CODE, requestIdOf } from "../domain-link";
 import { WorkerServerTransport } from "../worker-transport";
 

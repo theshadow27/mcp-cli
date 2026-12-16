@@ -9,7 +9,7 @@ import {
   type RecordingEntry,
   silentLogger,
 } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { tmpDir } from "am-i-done/tmp";
 import { pollUntil } from "../../../test/harness";
 import { testOptions } from "../../../test/test-options";

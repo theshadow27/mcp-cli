@@ -15,7 +15,7 @@ import {
   consoleLogger,
   formatToolSignature,
 } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { Client } from "@modelcontextprotocol/client";
 import { closeClientWithTimeout } from "./close-timeout";
 import {
   DEFAULT_RESTART_POLICY,

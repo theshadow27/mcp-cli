@@ -112,8 +112,8 @@ describe("Stdio transport errors", () => {
 
   test("process exits immediately → actionable exit message with command", async () => {
     const rpcError = await triggerConnect(daemon.socketPath, "crasher");
-    // The MCP SDK wraps the exit as "MCP error -32000: Connection closed".
-    // wrapTransportError now matches this pattern and produces an actionable message.
+    // The SDK client reports the exit as "Connection closed";
+    // wrapTransportError turns that into an actionable message.
     expect(rpcError).toBeDefined();
     expect(rpcError).toContain('Server "crasher"');
     expect(rpcError).toContain("process exited unexpectedly");

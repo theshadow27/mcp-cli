@@ -7,11 +7,9 @@
 
 import type { ToolInfo } from "@mcp-cli/core";
 import { MAIL_SERVER_NAME } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, Server, type Tool } from "@modelcontextprotocol/server";
+import type { Transport } from "@modelcontextprotocol/server";
 import type { McxDb } from "./db/state";
 import type { EventBus } from "./event-bus";
 import { resolveCallerDomain, resolveDelivery } from "./mail-domain";
@@ -132,15 +130,15 @@ export class MailServer {
 
     this.server = new Server({ name: MAIL_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    this.server.setRequestHandler("tools/list", async () => ({
       tools: TOOLS.map((t) => ({
         name: t.name,
         description: t.description,
-        inputSchema: t.inputSchema,
+        inputSchema: t.inputSchema as Tool["inputSchema"],
       })),
     }));
 
-    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    this.server.setRequestHandler("tools/call", async (request) => {
       const { name, arguments: args } = request.params;
       const a = args ?? {};
 

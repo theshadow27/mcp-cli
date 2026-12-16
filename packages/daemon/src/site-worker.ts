@@ -19,8 +19,7 @@ import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { AGENT_PROTOCOL_VERSION, SITE_SERVER_NAME } from "@mcp-cli/core";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server, type Tool } from "@modelcontextprotocol/server";
 import {
   createBrowserHandlers,
   toolError as error,
@@ -578,15 +577,15 @@ void getSiteForDomain;
 async function startServer(): Promise<void> {
   mcpServer = new Server({ name: SITE_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-  mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcpServer.setRequestHandler("tools/list", async () => ({
     tools: SITE_TOOLS.map((t) => ({
       name: t.name,
       description: t.description,
-      inputSchema: t.inputSchema,
+      inputSchema: t.inputSchema as Tool["inputSchema"],
     })),
   }));
 
-  mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+  mcpServer.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     return dispatch(name, args ?? {});
   });

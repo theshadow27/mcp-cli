@@ -36,7 +36,7 @@ import {
   isRemoteDomain,
   toDomainSnapshot,
 } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { type DomainLinkFactory, createWorkerDomainLink } from "./domain-link";
 import { DomainServer, type DomainServerOptions, type DomainWorkerState, RemoteDomainError } from "./domain-server";
 import type { RestartPolicy } from "./restart-policy";

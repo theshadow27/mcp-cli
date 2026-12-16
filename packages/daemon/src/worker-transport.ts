@@ -8,8 +8,7 @@
  * (worker thread) over the Worker postMessage channel.
  */
 
-import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, Transport, TransportSendOptions } from "@modelcontextprotocol/server";
 
 /**
  * Client-side transport: sits in the main thread, sends/receives via Worker.

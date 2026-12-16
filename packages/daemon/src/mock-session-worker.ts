@@ -40,8 +40,7 @@ import {
   domainFilterArg,
   matchesDomain,
 } from "@mcp-cli/core";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server, type Tool } from "@modelcontextprotocol/server";
 import { MOCK_TOOLS } from "./mock-session/tools";
 import { safeSetTimeout } from "./safe-timers";
 import { createIsControlMessage } from "./worker-control-message";
@@ -831,15 +830,15 @@ function handleDeny(args: Record<string, unknown>): ToolResult {
 async function startServer(): Promise<void> {
   mcpServer = new Server({ name: MOCK_SERVER_NAME, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-  mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcpServer.setRequestHandler("tools/list", async () => ({
     tools: MOCK_TOOLS.map((t) => ({
       name: t.name,
       description: t.description,
-      inputSchema: t.inputSchema,
+      inputSchema: t.inputSchema as Tool["inputSchema"],
     })),
   }));
 
-  mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+  mcpServer.setRequestHandler("tools/call", async (request) => {
     const { name, arguments: args } = request.params;
     return handleToolCall(name, args ?? {});
   });

@@ -10,12 +10,16 @@
  * then persisted to SQLite atomically with tokens. Keychain is read-only.
  */
 
-import type { OAuthClientProvider, OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
+  OAuthClientInformationContext,
   OAuthClientInformationMixed,
   OAuthClientMetadata,
+  OAuthClientProvider,
+  OAuthDiscoveryState,
   OAuthTokens,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
+  StoredOAuthClientInformation,
+  StoredOAuthTokens,
+} from "@modelcontextprotocol/client";
 import type { McxDb } from "../db/state";
 import { type KeychainTokens, readKeychainTokens } from "./keychain";
 
@@ -57,6 +61,11 @@ export interface OAuthProviderOpts {
    * row — otherwise the retry would loop on the same invalid_grant.
    */
   skipKeychainTokens?: boolean;
+  /**
+   * The server config sets its own `Authorization` header. The SDK would replace it
+   * with the OAuth token, so the per-request token read reports none.
+   */
+  configuredAuthorization?: boolean;
 }
 
 export class McpOAuthProvider implements OAuthClientProvider {
@@ -130,7 +139,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
     return undefined;
   }
 
-  async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+  async clientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined> {
     // 0. Config-level credentials take priority (from mcx add --client-id)
     if (this.opts.clientId) {
       const info: OAuthClientInformationMixed = { client_id: this.opts.clientId };
@@ -143,7 +152,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
 
     // 2. Check SQLite (confirmed client from a previous successful flow)
     const dbInfo = this.db.getClientInfo(this.serverName);
-    if (dbInfo) return dbInfo;
+    if (dbInfo) return this.rebindIssuer(dbInfo, ctx);
 
     // 3. Check Keychain (Claude Code may have registered a client)
     //    Skipped when skipKeychainClientId is set (DCR retry path — the
@@ -174,10 +183,13 @@ export class McpOAuthProvider implements OAuthClientProvider {
     this.pendingClientInfo = info;
   }
 
-  async tokens(): Promise<OAuthTokens | undefined> {
+  async tokens(ctx?: OAuthClientInformationContext): Promise<StoredOAuthTokens | undefined> {
+    // The transport reads the request's bearer token without a context; `auth()` passes one.
+    if (!ctx && this.opts.configuredAuthorization) return undefined;
+
     // 1. Check SQLite (our own tokens, most recent)
     const dbTokens = this.db.getTokens(this.serverName);
-    if (dbTokens) return dbTokens;
+    if (dbTokens) return this.rebindIssuer(dbTokens, ctx);
 
     // 2. Check Keychain (Claude Code tokens)
     //    Skipped when skipKeychainTokens is set (refresh-retry path — the
@@ -202,7 +214,15 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
-    if (this.pendingClientInfo) {
+    // The SDK also saves tokens just to stamp the issuer on them, before any exchange.
+    const stored = this.db.getTokens(this.serverName);
+    const unchanged = (access?: string, refresh?: string) =>
+      tokens.access_token === access && tokens.refresh_token === refresh;
+    // Keychain tokens belong to Claude Code: a copy would shadow the ones it issues next.
+    if (!stored && unchanged(this.keychainCache?.accessToken, this.keychainCache?.refreshToken)) return;
+
+    // A stamp confirms nothing about a client that is still pending.
+    if (this.pendingClientInfo && !(stored && unchanged(stored.access_token, stored.refresh_token))) {
       this.db.saveClientInfoAndTokens(this.serverName, this.pendingClientInfo, tokens);
       this.pendingClientInfo = undefined;
     } else {
@@ -294,6 +314,22 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   // -- Internal --
+
+  /**
+   * SDK 1.x stamped credentials with the authorization server's discovery URL; 2.x
+   * compares the stamp with the metadata's `issuer`. Where the cached discovery shows
+   * that both name the same server, present the stored value under the issuer.
+   */
+  private async rebindIssuer<T extends { issuer?: string }>(
+    stored: T,
+    ctx: OAuthClientInformationContext | undefined,
+  ): Promise<T> {
+    if (!ctx || !stored.issuer || stored.issuer === ctx.issuer) return stored;
+    const state = await this.discoveryState();
+    const sameServer =
+      state?.authorizationServerUrl === stored.issuer && state.authorizationServerMetadata?.issuer === ctx.issuer;
+    return sameServer ? { ...stored, issuer: ctx.issuer } : stored;
+  }
 
   private async loadKeychain(): Promise<KeychainTokens | null> {
     if (this.keychainCache !== undefined) return this.keychainCache;

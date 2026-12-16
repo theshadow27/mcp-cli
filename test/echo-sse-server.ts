@@ -7,45 +7,47 @@
  * Prints the listening port to stdout so the test harness can discover it.
  */
 import { createServer } from "node:http";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { type ListToolsResult, Server } from "@modelcontextprotocol/server";
+import { SSEServerTransport } from "@modelcontextprotocol/server-legacy/sse";
 
 function createMcpServer(): Server {
   const server = new Server({ name: "echo-sse-server", version: "0.1.0" }, { capabilities: { tools: {} } });
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [
-      {
-        name: "echo",
-        description: "Returns the input message",
-        inputSchema: {
-          type: "object" as const,
-          properties: { message: { type: "string", description: "Message to echo" } },
-          required: ["message"],
-        },
-      },
-      {
-        name: "add",
-        description: "Adds two numbers",
-        inputSchema: {
-          type: "object" as const,
-          properties: {
-            a: { type: "number", description: "First operand" },
-            b: { type: "number", description: "Second operand" },
+  server.setRequestHandler(
+    "tools/list",
+    async (): Promise<ListToolsResult> => ({
+      tools: [
+        {
+          name: "echo",
+          description: "Returns the input message",
+          inputSchema: {
+            type: "object" as const,
+            properties: { message: { type: "string", description: "Message to echo" } },
+            required: ["message"],
           },
-          required: ["a", "b"],
         },
-      },
-      {
-        name: "fail",
-        description: "Always fails (for error-handling tests)",
-        inputSchema: { type: "object" as const, properties: {} },
-      },
-    ],
-  }));
+        {
+          name: "add",
+          description: "Adds two numbers",
+          inputSchema: {
+            type: "object" as const,
+            properties: {
+              a: { type: "number", description: "First operand" },
+              b: { type: "number", description: "Second operand" },
+            },
+            required: ["a", "b"],
+          },
+        },
+        {
+          name: "fail",
+          description: "Always fails (for error-handling tests)",
+          inputSchema: { type: "object" as const, properties: {} },
+        },
+      ],
+    }),
+  );
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler("tools/call", async (req) => {
     const { name, arguments: args } = req.params;
 
     switch (name) {

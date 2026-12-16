@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type DomainSnapshot, WireUnsafeError, domainInitMessage } from "@mcp-cli/core";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage } from "@modelcontextprotocol/server";
 import { createWorkerDomainLink } from "./domain-link";
 
 const phoenix: DomainSnapshot = {

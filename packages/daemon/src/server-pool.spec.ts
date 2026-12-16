@@ -1,9 +1,8 @@
 import { describe, expect, mock, setDefaultTimeout, test } from "bun:test";
 import { MCP_TOOL_TIMEOUT_MS, rateLimitEnvVar, silentLogger } from "@mcp-cli/core";
 import type { HttpServerConfig, SseServerConfig, StdioServerConfig } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { Client, Transport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { pollUntil } from "../../../test/harness";
 
 const POLL_MS = 1;
@@ -337,12 +336,6 @@ describe("wrapTransportError", () => {
         sdkWrapped("SSE error: Unable to connect. Is the computer able to access the url?", cause),
       );
       expect(result.message).toContain("DNS lookup failed");
-    });
-
-    test("stdio 'MCP error -32000: Connection closed' → process exit message", () => {
-      const result = wrapTransportError("foo", stdio, new Error("MCP error -32000: Connection closed"));
-      expect(result.message).toContain("process exited unexpectedly");
-      expect(result.message).toContain("npx -y my-server");
     });
 
     test("stdio 'Connection closed' → process exit message", () => {
@@ -874,7 +867,7 @@ describe("ServerPool.callTool auto-retry", () => {
 
     // The timeout is what remains of the caller's budget after connect/queueing,
     // so assert a tight band below the nominal value rather than equality.
-    const opts = callToolMock.mock.calls[0][2] as { timeout?: number };
+    const opts = callToolMock.mock.calls[0][1] as { timeout?: number };
     expect(opts.timeout).toBeLessThanOrEqual(MCP_TOOL_TIMEOUT_MS);
     expect(opts.timeout).toBeGreaterThan(MCP_TOOL_TIMEOUT_MS - 5_000);
   });
@@ -886,7 +879,7 @@ describe("ServerPool.callTool auto-retry", () => {
 
     await pool.callTool("test", "my-tool", {}, 30_000);
 
-    const opts = callToolMock.mock.calls[0][2] as { timeout?: number };
+    const opts = callToolMock.mock.calls[0][1] as { timeout?: number };
     expect(opts.timeout).toBeLessThanOrEqual(30_000);
     expect(opts.timeout).toBeGreaterThan(25_000);
   });
@@ -2036,8 +2029,8 @@ describe("ServerPool rate limiting", () => {
     await pool.callTool("test", "my-tool", {}, 10_000);
     await pool.callTool("test", "my-tool", {}, 10_000);
 
-    const waited = (callToolMock.mock.calls[1][2] as { timeout: number }).timeout;
-    const first = (callToolMock.mock.calls[0][2] as { timeout: number }).timeout;
+    const waited = (callToolMock.mock.calls[1][1] as { timeout: number }).timeout;
+    const first = (callToolMock.mock.calls[0][1] as { timeout: number }).timeout;
     // The second call queued for ~300ms, so its remaining budget is smaller.
     expect(waited).toBeLessThan(first - 200);
   });

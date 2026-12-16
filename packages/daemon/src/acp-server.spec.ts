@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 import { ACP_SERVER_NAME, silentLogger } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { testOptions } from "../../../test/test-options";
 import { AcpServer, buildAcpToolCache, isAcpWorkerEvent } from "./acp-server";
 import { McxDb } from "./db/state";

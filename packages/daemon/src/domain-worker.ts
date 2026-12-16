@@ -40,8 +40,7 @@ import {
   type DomainSnapshot,
   type DomainWorkerMessage,
 } from "@mcp-cli/core";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
 import { validateDomainSnapshot } from "./domain/bind";
 import { DOMAIN_INFO_TOOL, DOMAIN_PING_TOOL, DOMAIN_TOOLS, DOMAIN_TOOL_NAMES } from "./domain/tools";
 import { DomainWorkerTransport, checkedControlMessage } from "./domain/transport";
@@ -142,11 +141,11 @@ function dispatch(name: string): ToolResult {
 async function startServer(bound: DomainSnapshot): Promise<void> {
   mcpServer = new Server({ name: `_domain:${bound.name}`, version: "0.1.0" }, { capabilities: { tools: {} } });
 
-  mcpServer.setRequestHandler(ListToolsRequestSchema, async () => ({
+  mcpServer.setRequestHandler("tools/list", async () => ({
     tools: DOMAIN_TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
   }));
 
-  mcpServer.setRequestHandler(CallToolRequestSchema, async (request) => dispatch(request.params.name));
+  mcpServer.setRequestHandler("tools/call", async (request) => dispatch(request.params.name));
 
   transport = new DomainWorkerTransport(self);
   await mcpServer.connect(transport);

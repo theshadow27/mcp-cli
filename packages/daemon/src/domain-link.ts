@@ -32,8 +32,7 @@ import {
   isDomainWorkerMessage,
   isJsonRpcMessage,
 } from "@mcp-cli/core";
-import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { JSONRPCMessage, Transport, TransportSendOptions } from "@modelcontextprotocol/server";
 import { workerPath } from "./worker-path";
 
 /**

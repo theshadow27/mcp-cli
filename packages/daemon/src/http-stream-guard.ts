@@ -5,7 +5,7 @@
  * opens a `GET` carrying `Accept: text/event-stream` — the standalone
  * server→client channel — and reopens it every time it ends. The reopen is
  * scheduled with a hardcoded attempt count of `0`
- * (`client/streamableHttp.js` `_scheduleReconnection(..., 0)`), so the
+ * (`StreamableHTTPClientTransport`: `_scheduleReconnection(..., 0)`), so the
  * `maxRetries` cap only ever counts *consecutive failures*. A server that
  * answers `200` and then closes the stream immediately resets the counter on
  * every cycle, can never trip the cap, and never fires `onerror`. The result
@@ -36,7 +36,7 @@
  * allowed to reopen and only suppressed once it flaps past the window budget.
  */
 
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { FetchLike } from "@modelcontextprotocol/client";
 
 /** Window over which standalone-stream reopens are counted for a stateful server. */
 const REOPEN_WINDOW_MS = 60_000;

@@ -13,9 +13,7 @@ import {
   type ServerConfig,
   assertWireSafe,
 } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import type { Client, JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import type { DomainLink } from "./domain-link";
 
 export const testSource: ConfigSource = { file: "/test", scope: "user" };
@@ -47,6 +45,7 @@ export function makeMockClient(overrides?: {
 }) {
   return {
     callTool: overrides?.callTool ?? mock(() => Promise.resolve({ content: [] })),
+    getServerCapabilities: () => ({ tools: {} }),
     listTools: overrides?.listTools ?? mock(() => Promise.resolve({ tools: [] })),
     close: overrides?.close ?? mock(() => Promise.resolve()),
   };

@@ -31,8 +31,7 @@ import {
   resolveDomainForPath,
   resolveRealpath,
 } from "@mcp-cli/core";
-import type { OAuthDiscoveryState } from "@modelcontextprotocol/sdk/client/auth.js";
-import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
+import type { OAuthClientInformationMixed, OAuthDiscoveryState, OAuthTokens } from "@modelcontextprotocol/client";
 import { addColumnIfMissing } from "./migration";
 
 export type { UsageStat } from "@mcp-cli/core";
@@ -1169,7 +1168,8 @@ export class McxDb {
          access_token = excluded.access_token,
          refresh_token = excluded.refresh_token,
          token_type = excluded.token_type,
-         expires_at = excluded.expires_at,
+         -- A re-save of an expired token carries no expires_in: keep what is known.
+         expires_at = COALESCE(excluded.expires_at, CASE WHEN access_token = excluded.access_token THEN expires_at END),
          scope = excluded.scope,
          issuer = excluded.issuer,
          updated_at = excluded.updated_at`,

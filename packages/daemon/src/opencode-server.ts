@@ -1,6 +1,6 @@
 import type { JsonSchema, Logger, ToolInfo } from "@mcp-cli/core";
 import { OPENCODE_SERVER_NAME, formatToolSignature } from "@mcp-cli/core";
-import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { AbstractWorkerServer, type WorkerServerDescriptor } from "./abstract-worker-server";
 import type { McxDb } from "./db/state";
 import type { MetricsCollector } from "./metrics";

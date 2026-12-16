@@ -39,8 +39,7 @@ import {
   domainRestartRequired,
   isRemoteDomain,
 } from "@mcp-cli/core";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Client } from "@modelcontextprotocol/client";
 import { closeClientWithTimeout } from "./close-timeout";
 import type { DomainLink, DomainLinkFactory } from "./domain-link";
 import {
@@ -317,9 +316,12 @@ export class DomainServer {
     if (this.workerState !== "running" || !client) {
       throw new DomainWorkerUnavailableError(this.snapshot.id, this.workerState, this.failureReason ?? undefined);
     }
-    const result = await client.callTool({ name: tool, arguments: args }, CallToolResultSchema, {
-      timeout: timeoutMs ?? this.callTimeoutMs,
-    });
+    const result = await client.callTool(
+      { name: tool, arguments: args },
+      {
+        timeout: timeoutMs ?? this.callTimeoutMs,
+      },
+    );
     this.opts.onActivity?.();
     return result;
   }
