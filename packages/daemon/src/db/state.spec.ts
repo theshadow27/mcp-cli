@@ -904,31 +904,6 @@ describe("McxDb", () => {
     });
   });
 
-  describe("oauth_verifiers", () => {
-    test("saveVerifier and getVerifier round-trip", () => {
-      const db = createDb();
-      db.saveVerifier("srv", "pkce-verifier-123");
-
-      expect(db.getVerifier("srv")).toBe("pkce-verifier-123");
-      db.close();
-    });
-
-    test("upsert replaces existing verifier", () => {
-      const db = createDb();
-      db.saveVerifier("srv", "old-verifier");
-      db.saveVerifier("srv", "new-verifier");
-
-      expect(db.getVerifier("srv")).toBe("new-verifier");
-      db.close();
-    });
-
-    test("getVerifier returns undefined for missing server", () => {
-      const db = createDb();
-      expect(db.getVerifier("nope")).toBeUndefined();
-      db.close();
-    });
-  });
-
   describe("oauth_discovery", () => {
     test("saveDiscoveryState and getDiscoveryState round-trip", () => {
       const db = createDb();

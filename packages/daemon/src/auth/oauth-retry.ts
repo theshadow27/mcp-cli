@@ -12,6 +12,7 @@ import { type OAuthClientProvider, OAuthError, OAuthErrorCode, auth } from "@mod
 import type { McxDb } from "../db/state";
 import { metrics } from "../metrics";
 import { type CallbackServer, OAuthCallbackTimeoutError, startCallbackServer } from "./callback-server";
+import { explainOAuthConfigError } from "./oauth-config-errors";
 import { DEFAULT_OAUTH_SCOPE, McpOAuthProvider, type OAuthProviderOpts } from "./oauth-provider";
 
 /** Tracks servers with an in-progress auth flow (intra-process async guard). */
@@ -22,6 +23,31 @@ export class AuthFlowInProgressError extends Error {
     super(`Another auth flow is already in progress for server "${server}" — wait for it to complete or cancel it`);
     this.name = "AuthFlowInProgressError";
   }
+}
+
+/** The authorization code could not be exchanged for tokens. Stored tokens are left as they were. */
+export class CodeExchangeError extends Error {
+  constructor(server: string, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `Authentication for "${server}" failed: the authorization code could not be exchanged for tokens: ${detail}\nStored tokens were not changed. Retry with: mcx auth ${server}`,
+      { cause },
+    );
+    this.name = "CodeExchangeError";
+  }
+}
+
+/**
+ * The SDK answers a rejected code exchange by deleting the stored tokens and sending the
+ * spent code again. A plain Error thrown from the fetch stops it before either.
+ */
+async function failOnRejectedCodeExchange(url: string | URL, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, init);
+  const body = init?.body;
+  if (res.status < 400 || !(body instanceof URLSearchParams) || body.get("grant_type") !== "authorization_code") {
+    return res;
+  }
+  throw new Error(`token endpoint answered ${res.status}: ${await res.text()}`);
 }
 
 /** @internal Reset for test isolation. */
@@ -44,6 +70,7 @@ interface AuthPassOptions {
   authorizationCode?: string;
   iss?: string;
   skipIssuerMetadataValidation?: boolean;
+  fetchFn?: typeof failOnRejectedCodeExchange;
 }
 
 /** Provider options, plus the server's opt-out from the `auth()` issuer check. */
@@ -55,6 +82,7 @@ type OAuthFlowOptions = Pick<
 export interface OAuthRetryDeps {
   authFn?: (provider: OAuthClientProvider, authOpts: AuthPassOptions) => Promise<string>;
   startCallbackServer?: (port?: number) => CallbackServer;
+  openBrowser?: OAuthProviderOpts["openBrowser"];
 }
 
 /**
@@ -113,6 +141,7 @@ async function _runFlow(
         ...opts,
         skipKeychainClientId,
         skipKeychainTokens,
+        openBrowser: deps?.openBrowser,
       });
       provider.setRedirectUrl(callback.url);
       const authScope = provider.getEffectiveScope() ?? DEFAULT_OAUTH_SCOPE;
@@ -125,12 +154,18 @@ async function _runFlow(
       // result === "REDIRECT" — browser opened; wait for the authorization code
       const code = await callback.waitForCode;
       // The SDK refuses a code without `iss` from a server that advertises it (RFC 9207).
-      await doAuth(provider, {
-        serverUrl,
-        authorizationCode: code,
-        iss: callback.iss,
-        skipIssuerMetadataValidation,
-      });
+      try {
+        await doAuth(provider, {
+          serverUrl,
+          authorizationCode: code,
+          iss: callback.iss,
+          skipIssuerMetadataValidation,
+          fetchFn: failOnRejectedCodeExchange,
+        });
+      } catch (err) {
+        if (explainOAuthConfigError(server, err)) throw err;
+        throw new CodeExchangeError(server, err);
+      }
       if (dcrRetried) {
         metrics.counter("oauth_dcr_retry_total", { server, outcome: "success" }).inc();
       }

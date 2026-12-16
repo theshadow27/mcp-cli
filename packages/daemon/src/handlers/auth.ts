@@ -8,7 +8,7 @@ import {
 import type { IpcMethod, ServerAuthStatus } from "@mcp-cli/core";
 import { explainOAuthConfigError } from "../auth/oauth-config-errors";
 import { McpOAuthProvider } from "../auth/oauth-provider";
-import { runOAuthFlowWithDcrRetry } from "../auth/oauth-retry";
+import { CodeExchangeError, runOAuthFlowWithDcrRetry } from "../auth/oauth-retry";
 import type { RequestHandler } from "../handler-types";
 import type { ServerPool } from "../server-pool";
 
@@ -94,6 +94,8 @@ export class AuthHandlers {
       } catch (err) {
         const explained = explainOAuthConfigError(server, err);
         if (explained) throw Object.assign(explained, { code: IPC_ERROR.INTERNAL_ERROR });
+        // Already names the server and the way forward; the stored credential played no part.
+        if (err instanceof CodeExchangeError) throw Object.assign(err, { code: IPC_ERROR.INTERNAL_ERROR });
         // Name the server + credential store + recovery path. The bare SDK
         // message ("The refresh_token provided was invalid.") gave no context.
         const detail = err instanceof Error ? err.message : String(err);

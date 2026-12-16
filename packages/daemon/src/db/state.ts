@@ -740,6 +740,7 @@ export class McxDb {
         created_at INTEGER NOT NULL DEFAULT (unixepoch())
       );
 
+      -- Unused: the PKCE verifier lives in the McpOAuthProvider that created it.
       CREATE TABLE IF NOT EXISTS oauth_verifiers (
         server_name TEXT PRIMARY KEY,
         code_verifier TEXT NOT NULL,
@@ -1234,24 +1235,6 @@ export class McxDb {
 
   deleteClientInfo(serverName: string): void {
     this.db.run("DELETE FROM oauth_clients WHERE server_name = ?", [serverName]);
-  }
-
-  // -- PKCE code verifier --
-
-  getVerifier(serverName: string): string | undefined {
-    const row = this.db
-      .query<{ code_verifier: string }, [string]>("SELECT code_verifier FROM oauth_verifiers WHERE server_name = ?")
-      .get(serverName);
-    return row?.code_verifier;
-  }
-
-  saveVerifier(serverName: string, verifier: string): void {
-    this.db.run(
-      `INSERT INTO oauth_verifiers (server_name, code_verifier, created_at)
-       VALUES (?, ?, unixepoch())
-       ON CONFLICT(server_name) DO UPDATE SET code_verifier = excluded.code_verifier`,
-      [serverName, verifier],
-    );
   }
 
   // -- OAuth discovery state --

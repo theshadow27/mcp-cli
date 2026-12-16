@@ -8,6 +8,9 @@
  *
  * DCR client info is staged in memory until token exchange succeeds,
  * then persisted to SQLite atomically with tokens. Keychain is read-only.
+ *
+ * A provider without setRedirectUrl() belongs to a background connection attempt.
+ * Those run alongside `mcx auth`, so they must not replace state it depends on.
  */
 
 import type {
@@ -66,6 +69,13 @@ export interface OAuthProviderOpts {
    * with the OAuth token, so the per-request token read reports none.
    */
   configuredAuthorization?: boolean;
+  /** Opens the authorization URL. Defaults to the platform browser; injectable for tests. */
+  openBrowser?: (url: string) => void;
+}
+
+function spawnBrowser(url: string): void {
+  // doing-it-wrong-ignore no-raw-spawn: fire-and-forget browser open — no output to capture, process is not awaited (#3465)
+  Bun.spawn(getBrowserCommand(url), { stdout: "ignore", stderr: "ignore" });
 }
 
 export class McpOAuthProvider implements OAuthClientProvider {
@@ -76,6 +86,10 @@ export class McpOAuthProvider implements OAuthClientProvider {
   private keychainCache: KeychainTokens | null | undefined; // undefined = not loaded
   private opts: OAuthProviderOpts;
   private pendingClientInfo: OAuthClientInformationMixed | undefined;
+  /** PKCE verifier of this provider's own authorization request — never shared. */
+  private verifier: string | undefined;
+  /** The token row as `auth()` last saw it, to detect a login that happened since. */
+  private seenTokenRow: string | undefined;
 
   constructor(serverName: string, serverUrl: string, db: McxDb, opts?: OAuthProviderOpts) {
     this.serverName = serverName;
@@ -147,8 +161,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
       return info;
     }
 
-    // 1. Check in-memory staging (DCR result not yet confirmed by token exchange)
-    if (this.pendingClientInfo) return this.pendingClientInfo;
+    // 1. Check in-memory staging (DCR result not yet confirmed by token exchange).
+    //    A background attempt can never confirm its own, so a client that `mcx auth`
+    //    has saved since wins: the stored tokens belong to that one.
+    if (this.pendingClientInfo && (this._redirectUrl || !this.db.getClientInfo(this.serverName))) {
+      return this.pendingClientInfo;
+    }
 
     // 2. Check SQLite (confirmed client from a previous successful flow)
     const dbInfo = this.db.getClientInfo(this.serverName);
@@ -187,6 +205,9 @@ export class McpOAuthProvider implements OAuthClientProvider {
     // The transport reads the request's bearer token without a context; `auth()` passes one.
     if (!ctx && this.opts.configuredAuthorization) return undefined;
 
+    // Only `auth()` passes a context, and only it goes on to write or delete tokens.
+    if (ctx) this.seenTokenRow = this.tokenRow();
+
     // 1. Check SQLite (our own tokens, most recent)
     const dbTokens = this.db.getTokens(this.serverName);
     if (dbTokens) return this.rebindIssuer(dbTokens, ctx);
@@ -214,6 +235,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   saveTokens(tokens: OAuthTokens): void {
+    if (this.tokensReplacedSinceRead()) return;
     // The SDK also saves tokens just to stamp the issuer on them, before any exchange.
     const stored = this.db.getTokens(this.serverName);
     const unchanged = (access?: string, refresh?: string) =>
@@ -228,6 +250,7 @@ export class McpOAuthProvider implements OAuthClientProvider {
     } else {
       this.db.saveTokens(this.serverName, tokens);
     }
+    this.seenTokenRow = this.tokenRow();
   }
 
   redirectToAuthorization(authorizationUrl: URL): void {
@@ -241,21 +264,21 @@ export class McpOAuthProvider implements OAuthClientProvider {
     }
     const urlStr = authorizationUrl.toString();
     console.error(`[auth] Opening browser for ${this.serverName}: ${urlStr}`);
-    // doing-it-wrong-ignore no-raw-spawn: fire-and-forget browser open — no output to capture, process is not awaited (#3465)
-    Bun.spawn(getBrowserCommand(urlStr), { stdout: "ignore", stderr: "ignore" });
+    (this.opts.openBrowser ?? spawnBrowser)(urlStr);
   }
 
   saveCodeVerifier(codeVerifier: string): void {
-    this.db.saveVerifier(this.serverName, codeVerifier);
+    this.verifier = codeVerifier;
   }
 
   codeVerifier(): string {
-    const v = this.db.getVerifier(this.serverName);
-    if (!v) throw new Error(`No PKCE code verifier found for "${this.serverName}"`);
-    return v;
+    if (!this.verifier) throw new Error(`No PKCE code verifier found for "${this.serverName}"`);
+    return this.verifier;
   }
 
   async saveDiscoveryState(state: OAuthDiscoveryState): Promise<void> {
+    // The code exchange is checked against the stored discovery: a background attempt only fills a gap.
+    if (!this._redirectUrl && this.db.getDiscoveryState(this.serverName)) return;
     this.db.saveDiscoveryState(this.serverName, state);
   }
 
@@ -293,12 +316,12 @@ export class McpOAuthProvider implements OAuthClientProvider {
   invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): void {
     switch (scope) {
       case "all":
-        this.db.deleteTokens(this.serverName);
+        this.deleteStoredTokens();
         this.pendingClientInfo = undefined;
         this.keychainCache = undefined;
         break;
       case "tokens":
-        this.db.deleteTokens(this.serverName);
+        this.deleteStoredTokens();
         this.keychainCache = undefined;
         break;
       case "client":
@@ -314,6 +337,25 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   // -- Internal --
+
+  private tokenRow(): string {
+    const row = this.db.getTokens(this.serverName);
+    return JSON.stringify([row?.access_token, row?.refresh_token]);
+  }
+
+  /**
+   * True for a background attempt whose tokens were replaced while it was talking to the
+   * server: what it got back, or saw rejected, concerns the old ones.
+   */
+  private tokensReplacedSinceRead(): boolean {
+    return !this._redirectUrl && this.seenTokenRow !== undefined && this.seenTokenRow !== this.tokenRow();
+  }
+
+  private deleteStoredTokens(): void {
+    if (this.tokensReplacedSinceRead()) return;
+    this.db.deleteTokens(this.serverName);
+    this.seenTokenRow = this.tokenRow();
+  }
 
   /**
    * SDK 1.x stamped credentials with the authorization server's discovery URL; 2.x
