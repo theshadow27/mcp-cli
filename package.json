@@ -1,12 +1,12 @@
 {
   "name": "@theshadow27/mcp-cli",
   "engines": {
-    "bun": ">=1.4.5"
+    "bun": ">=1.5.0"
   },
   "version": "2.0.0",
   "description": "MCP CLI — call MCP server tools from the command line with zero context overhead",
   "type": "module",
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "workspaces": ["packages/*", "agent-grid"],
   "bin": {
     "mcx": "bin/mcx.js",
