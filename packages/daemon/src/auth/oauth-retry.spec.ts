@@ -407,8 +407,12 @@ describe("runOAuthFlowWithDcrRetry", () => {
     let redirectCalls = 0;
 
     const snap = (outcome: string): number =>
-      metrics.toJSON().counters.find((c) => c.name === "oauth_refresh_retry_total" && c.labels?.outcome === outcome)
-        ?.value ?? 0;
+      metrics
+        .toJSON()
+        .counters.filter(
+          (c) => c.name === "oauth_refresh_retry_total" && c.labels?.server === SERVER && c.labels?.outcome === outcome,
+        )
+        .reduce((sum, c) => sum + c.value, 0);
 
     const triggeredBefore = snap("triggered");
     const successBefore = snap("success");
